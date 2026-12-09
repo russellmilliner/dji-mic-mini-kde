@@ -6,7 +6,7 @@
 
 **Native Rust + KDE Plasma 6 / Kirigami System Tray, Live DUML v1/v2 USB Telemetry, AI Room Noise Learning, Hardware Controller & CLI for DJI Mic Mini (`2ca3:4011`)**
 
-[![Version](https://img.shields.io/badge/Version-v0.2.5-blue?style=for-the-badge)](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.5)
+[![Version](https://img.shields.io/badge/Version-v0.2.6-blue?style=for-the-badge)](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.6)
 [![GitHub Release](https://img.shields.io/github/v/release/russellmilliner/dji-mic-mini-kde?style=for-the-badge&color=success&label=Latest%20Release)](https://github.com/russellmilliner/dji-mic-mini-kde/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 [![Stack: Rust + Qt6 / Kirigami 6](https://img.shields.io/badge/Built%20With-Rust%20%2B%20Qt6%20%2F%20Kirigami%206-1d99f3?style=for-the-badge&logo=kde&logoColor=white)](https://kde.org/)
@@ -102,19 +102,19 @@ flowchart LR
 Built inside `org.kde.Sdk//6.11` with `org.freedesktop.Sdk.Extension.rust-stable` against `org.kde.Platform//6.11`. Download the latest `.flatpak` bundle (and `.sha256` checksum) from [GitHub Releases](https://github.com/russellmilliner/dji-mic-mini-kde/releases):
 
 ```bash
-sha256sum -c dji-mic-mini-kde-v0.2.5-x86_64.flatpak.sha256
-flatpak install --user -y dji-mic-mini-kde-v0.2.5-x86_64.flatpak
+sha256sum -c dji-mic-mini-kde-v0.2.6-x86_64.flatpak.sha256
+flatpak install --user -y dji-mic-mini-kde-v0.2.6-x86_64.flatpak
 flatpak run io.github.russellmilliner.DjiMicMiniControl --show
 ```
 
 ### Option 2: Prebuilt Linux Release Archive (`.tar.gz`)
 
-Download `dji-mic-mini-kde-v0.2.5-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/russellmilliner/dji-mic-mini-kde/releases), verify the checksum, and run `./scripts/install.sh` (installs `dji-mic` & `dji-mic-tray` into `~/.local/bin/`, modular QML & assets into `~/.local/share/dji-mic-mini-kde/`, desktop actions, `.notifyrc`, and enables `systemd --user` service `dji-mic-tray.service`):
+Download `dji-mic-mini-kde-v0.2.6-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/russellmilliner/dji-mic-mini-kde/releases), verify the checksum, and run `./scripts/install.sh` (installs `dji-mic` & `dji-mic-tray` into `~/.local/bin/`, modular QML & assets into `~/.local/share/dji-mic-mini-kde/`, desktop actions, `.notifyrc`, and enables `systemd --user` service `dji-mic-tray.service`):
 
 ```bash
-sha256sum -c dji-mic-mini-kde-v0.2.5-linux-x86_64.tar.gz.sha256
-tar -xzf dji-mic-mini-kde-v0.2.5-linux-x86_64.tar.gz
-cd dji-mic-mini-kde-v0.2.5-linux-x86_64
+sha256sum -c dji-mic-mini-kde-v0.2.6-linux-x86_64.tar.gz.sha256
+tar -xzf dji-mic-mini-kde-v0.2.6-linux-x86_64.tar.gz
+cd dji-mic-mini-kde-v0.2.6-linux-x86_64
 ./scripts/install.sh
 ```
 

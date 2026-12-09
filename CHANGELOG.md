@@ -2,6 +2,29 @@
 
 All notable changes to **KDE DJI Mic Mini Control** (`dji-mic-mini-kde`) will be documented in this file.
 
+## [v0.2.6](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.6) — 2026-12-09
+
+### Highlights
+- Update dependencies: serde 1.0.230, serde_core 1.0.230, serde_derive 1.0.230
+
+### Commits
+- chore(deps): update dependencies (serde_json 1.0.157, memchr 2.8.4) (35d8592)
+- chore(deps): update dependencies (cc 1.13.0, find-msvc-tools 0.1.17) (1029ee5)
+- chore(deps): update dependencies (cc 1.12.0, find-msvc-tools 0.1.16) (78f60eb)
+- chore(deps): update dependencies (cc 1.11.3) (08c7493)
+
+### 📦 Bumped Dependencies (7 packages)
+
+| Package | Previous | Updated | Scope |
+| :--- | :--- | :--- | :--- |
+| `cc` | `1.11.2` | **`1.13.0`** | Direct (`Cargo.toml`) |
+| `serde` | `1.0.229` | **`1.0.230`** | Direct (`Cargo.toml`) |
+| `serde_json` | `1.0.154` | **`1.0.157`** | Direct (`Cargo.toml`) |
+| `find-msvc-tools` | `0.1.15` | **`0.1.17`** | Lockfile (`Cargo.lock`) |
+| `memchr` | `2.8.3` | **`2.8.4`** | Lockfile (`Cargo.lock`) |
+| `serde_core` | `1.0.229` | **`1.0.230`** | Lockfile (`Cargo.lock`) |
+| `serde_derive` | `1.0.229` | **`1.0.230`** | Lockfile (`Cargo.lock`) |
+
 ## [v0.2.5-deps](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.5-deps) — 2026-12-07
 
 ### 📦 Bumped Dependencies (2 packages)
