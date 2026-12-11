@@ -28,7 +28,7 @@ Item {
                 app: tab.app
                 visible: controller ? !controller.udevReady : false
                 cardTitle: "USB udev Rule Setup Required for Non-Root Telemetry"
-                cardSubtitle: controller ? controller.udevSummary : "Install /etc/udev/rules.d/99-dji-mic.rules to allow non-root access to USB Interface 6."
+                cardSubtitle: controller ? controller.udevSummary : "Install /etc/udev/rules.d/70-dji-mic.rules to allow non-root access to USB Interface 6."
                 rightBadgeText: "UDEV SETUP"
                 rightBadgeColor: tab.app.warnCol
 

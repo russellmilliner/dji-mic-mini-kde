@@ -46,7 +46,7 @@ flatpak build \
     install -Dm755 "$CARGO_TARGET_DIR/release/dji-mic" /app/bin/dji-mic
     install -Dm755 "$CARGO_TARGET_DIR/release/dji-mic-tray" /app/bin/dji-mic-tray
     install -Dm644 "$REPO_ROOT"/qml/*.qml -t /app/share/dji-mic-mini-kde/qml/
-    install -Dm644 "$REPO_ROOT/99-dji-mic.rules" -t /app/share/dji-mic-mini-kde/
+    install -Dm644 "$REPO_ROOT/70-dji-mic.rules" -t /app/share/dji-mic-mini-kde/
     install -Dm644 "$REPO_ROOT/assets/dji-mic-tray.png" -t /app/share/dji-mic-mini-kde/assets/
     install -Dm644 "$REPO_ROOT/packaging/dji-mic-tray.notifyrc" /app/share/knotifications6/dji-mic-tray.notifyrc
 

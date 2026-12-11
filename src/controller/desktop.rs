@@ -1,5 +1,7 @@
 use super::CB_NOTIFY;
-use crate::device::{UDEV_INSTALL_ONELINER, UDEV_RULE_CONTENT, UDEV_RULE_PATH};
+use crate::device::{
+    LEGACY_UDEV_RULE_PATH, UDEV_INSTALL_ONELINER, UDEV_RULE_CONTENT, UDEV_RULE_PATH,
+};
 use crate::util::{
     lock_unpoisoned, spawn_reaped, write_file_atomic_mode, xdg_config_home, xdg_data_home,
 };
@@ -177,8 +179,9 @@ where
     F: FnOnce(bool) + Send + 'static,
 {
     let script = format!(
-        "cat > {rule_path} <<'EOF'\n{content}EOF\nchmod 0644 {rule_path} && udevadm control --reload-rules && udevadm trigger --subsystem-match=usb --attr-match=idVendor=2ca3 && udevadm trigger --subsystem-match=hidraw",
+        "cat > {rule_path} <<'EOF'\n{content}EOF\nchmod 0644 {rule_path} && rm -f {legacy_path} && udevadm control --reload-rules && udevadm trigger --subsystem-match=usb --attr-match=idVendor=2ca3 && udevadm trigger --subsystem-match=hidraw",
         rule_path = UDEV_RULE_PATH,
+        legacy_path = LEGACY_UDEV_RULE_PATH,
         content = UDEV_RULE_CONTENT,
     );
 

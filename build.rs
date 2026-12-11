@@ -5,7 +5,7 @@ use std::process::Command;
 fn main() {
     println!("cargo:rerun-if-changed=src/cpp/qt_bridge.h");
     println!("cargo:rerun-if-changed=src/cpp/qt_bridge.cpp");
-    println!("cargo:rerun-if-changed=99-dji-mic.rules");
+    println!("cargo:rerun-if-changed=70-dji-mic.rules");
     println!("cargo:rerun-if-changed=packaging/dji-mic-tray.notifyrc");
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());

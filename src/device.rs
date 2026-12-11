@@ -23,15 +23,18 @@ pub const EP_IN: c_uchar = 0x86;
 /// Closed HID command allowlist: only read-only paired TX queries (`0x59`, `0x5E`, `0x6A`) are permitted.
 pub const SAFE_HID_COMMANDS: &[u8] = &[0x59, 0x5E, 0x6A];
 
-pub const UDEV_RULE_PATH: &str = "/etc/udev/rules.d/99-dji-mic.rules";
-pub const UDEV_RULE_CONTENT: &str = include_str!("../99-dji-mic.rules");
+pub const UDEV_RULE_PATH: &str = "/etc/udev/rules.d/70-dji-mic.rules";
+pub const LEGACY_UDEV_RULE_PATH: &str = "/etc/udev/rules.d/99-dji-mic.rules";
+pub const UDEV_RULE_CONTENT: &str = include_str!("../70-dji-mic.rules");
 
-pub const UDEV_INSTALL_ONELINER: &str = r#"sudo tee /etc/udev/rules.d/99-dji-mic.rules >/dev/null <<'EOF'
+pub const UDEV_INSTALL_ONELINER: &str = r#"sudo tee /etc/udev/rules.d/70-dji-mic.rules >/dev/null <<'EOF'
 # DJI Mic Mini / Mic 2 / Mic 3 — non-root USB (libusb) and HID (/dev/hidraw*) access
+# Uses rule priority 70 (< 73-seat-late.rules) so systemd-logind uaccess ACLs
+# are attached automatically for the active local desktop session without world-writable permissions.
 SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", ATTR{idProduct}=="4011", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="4011", MODE="0660", TAG+="uaccess"
 EOF
-sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=2ca3 && sudo udevadm trigger --subsystem-match=hidraw"#;
+sudo rm -f /etc/udev/rules.d/99-dji-mic.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=2ca3 && sudo udevadm trigger --subsystem-match=hidraw"#;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsbSysfsInfo {
@@ -230,9 +233,9 @@ pub fn check_udev_status(usb_info: Option<&UsbSysfsInfo>) -> UdevStatus {
     }
 
     if st.rule_installed && st.rule_content_valid {
-        if info.present && !st.usbfs_writable {
+        if info.present && (!st.usbfs_writable || !st.hidraw_writable) {
             st.ready = false;
-            st.summary = "Rule installed, but USB node is not writable yet (run `sudo udevadm trigger` or replug receiver)".to_string();
+            st.summary = "Rule installed, but USB/HID node is not writable yet (run `sudo udevadm trigger` or replug receiver)".to_string();
         } else {
             st.ready = true;
             st.summary = if info.present {
@@ -246,6 +249,12 @@ pub fn check_udev_status(usb_info: Option<&UsbSysfsInfo>) -> UdevStatus {
         st.summary = format!(
             "{} uses legacy MODE=\"0666\" or lacks hidraw rule — install hardened 0660 + uaccess rule",
             UDEV_RULE_PATH
+        );
+    } else if Path::new(LEGACY_UDEV_RULE_PATH).exists() {
+        st.ready = false;
+        st.summary = format!(
+            "Legacy {} runs after 73-seat-late.rules (breaking uaccess ACLs) — migrate to {}",
+            LEGACY_UDEV_RULE_PATH, UDEV_RULE_PATH
         );
     } else if info.present && st.usbfs_writable {
         st.ready = false;
@@ -283,6 +292,9 @@ pub fn install_udev_rule_as_root() -> (bool, String) {
             false,
             format!("Failed to set permissions on {}: {}", UDEV_RULE_PATH, e),
         );
+    }
+    if Path::new(LEGACY_UDEV_RULE_PATH).exists() {
+        let _ = fs::remove_file(LEGACY_UDEV_RULE_PATH);
     }
 
     let timeout = Duration::from_secs(5);
@@ -752,6 +764,7 @@ mod tests {
 
     #[test]
     fn test_udev_rule_content_hardened_to_0660_uaccess() {
+        assert_eq!(UDEV_RULE_PATH, "/etc/udev/rules.d/70-dji-mic.rules");
         assert!(UDEV_RULE_CONTENT.contains("2ca3"));
         assert!(UDEV_RULE_CONTENT.contains("4011"));
         assert!(UDEV_RULE_CONTENT.contains("MODE=\"0660\""));
@@ -759,6 +772,8 @@ mod tests {
         assert!(UDEV_RULE_CONTENT.contains("SUBSYSTEM==\"hidraw\""));
         assert!(!UDEV_RULE_CONTENT.contains("0666"));
 
+        assert!(UDEV_INSTALL_ONELINER.contains("/etc/udev/rules.d/70-dji-mic.rules"));
+        assert!(UDEV_INSTALL_ONELINER.contains("rm -f /etc/udev/rules.d/99-dji-mic.rules"));
         assert!(UDEV_INSTALL_ONELINER.contains("MODE=\"0660\""));
         assert!(!UDEV_INSTALL_ONELINER.contains("0666"));
     }

@@ -39,9 +39,10 @@ install -Dm755 "$BIN_CLI" "$HOME/.local/bin/dji-mic"
 install -Dm755 "$BIN_TRAY" "$HOME/.local/bin/dji-mic-tray"
 
 install -Dm644 "$REPO_ROOT"/qml/*.qml -t "$APP_SHARE/qml/"
-if [[ -f "$REPO_ROOT/99-dji-mic.rules" ]]; then
-  install -Dm644 "$REPO_ROOT/99-dji-mic.rules" "$APP_SHARE/99-dji-mic.rules"
+if [[ -f "$REPO_ROOT/70-dji-mic.rules" ]]; then
+  install -Dm644 "$REPO_ROOT/70-dji-mic.rules" "$APP_SHARE/70-dji-mic.rules"
 fi
+rm -f "$APP_SHARE/99-dji-mic.rules"
 if [[ -f "$REPO_ROOT/assets/dji-mic-tray.png" ]]; then
   install -Dm644 "$REPO_ROOT/assets/dji-mic-tray.png" "$APP_SHARE/assets/dji-mic-tray.png"
   install -Dm644 "$REPO_ROOT/assets/dji-mic-tray.png" "$HOME/.local/share/icons/hicolor/256x256/apps/dji-mic-tray.png"

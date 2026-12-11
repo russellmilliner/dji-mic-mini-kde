@@ -257,7 +257,7 @@ fn print_usage() {
     println!("  set <setting> [value] [--tx 1|2]       Change a verified DJI Mic Mini hardware setting");
     println!("  mute [on|off|toggle]                   Mute or unmute Linux ALSA/PipeWire capture");
     println!("  volume [0-100%|+5%|-5%]                Get or set Linux ALSA capture volume");
-    println!("  udev [--check|--print-rule|--install]  Check or install /etc/udev/rules.d/99-dji-mic.rules");
+    println!("  udev [--check|--print-rule|--install]  Check or install /etc/udev/rules.d/70-dji-mic.rules");
     println!("  raw --cmd-id HEX [--cmd-set HEX] [--payload HEX] [--dialect v1|v2] Send raw DUML frame");
 }
 

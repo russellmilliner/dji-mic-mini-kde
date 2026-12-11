@@ -44,7 +44,7 @@ When the **DJI Mic Mini USB-C Receiver (`2ca3:4011`)** is plugged into a Linux s
 - **Start on Login & Start Minimized**:
   - Persists preferences in `$XDG_CONFIG_HOME/dji-mic-tray/config.json` (`0600` atomic writes), automatically manages `~/.config/systemd/user/dji-mic-tray.service` (`--minimized` flag sync) with XDG autostart fallback, and applies every setting immediately.
 - **Built-in `udev` Rule Inspector & Polkit Installer**:
-  - Verifies `/etc/udev/rules.d/99-dji-mic.rules`, `/dev/bus/usb/<bus>/<dev>`, and `/dev/hidraw*` write permissions (`0660` + `uaccess`) in both GUI and CLI (`dji-mic udev --check` / `sudo dji-mic udev --install` / GUI `pkexec` installer).
+  - Verifies `/etc/udev/rules.d/70-dji-mic.rules`, `/dev/bus/usb/<bus>/<dev>`, and `/dev/hidraw*` write permissions (`0660` + `uaccess`) in both GUI and CLI (`dji-mic udev --check` / `sudo dji-mic udev --install` / GUI `pkexec` installer).
 
 ---
 
@@ -95,7 +95,7 @@ flowchart LR
 ## Installation
 
 > [!IMPORTANT]
-> Non-root USB and HID access requires `/etc/udev/rules.d/99-dji-mic.rules` on your Linux host (even when running the Flatpak). See [USB & HID `udev` Permissions](#usb--hid-udev-permissions-0660--uaccess) below.
+> Non-root USB and HID access requires `/etc/udev/rules.d/70-dji-mic.rules` on your Linux host (even when running the Flatpak). See [USB & HID `udev` Permissions](#usb--hid-udev-permissions-0660--uaccess) below.
 
 ### Option 1: Official KDE Plasma 6 Flatpak (`io.github.russellmilliner.DjiMicMiniControl`)
 
@@ -146,16 +146,18 @@ Check rule and device node permissions:
 dji-mic udev --check
 ```
 
-Install `/etc/udev/rules.d/99-dji-mic.rules` via CLI (or click **"Install / Repair udev Rule (Polkit)"** in the GUI's `Alerts, udev & Settings` tab):
+Install `/etc/udev/rules.d/70-dji-mic.rules` via CLI (or click **"Install / Repair udev Rule (Polkit)"** in the GUI's `Alerts, udev & Settings` tab):
 
 ```bash
 sudo dji-mic udev --install
 ```
 
-The embedded rule (`99-dji-mic.rules`) grants local console-session read/write access without world-writable `0666` permissions:
+The embedded rule (`70-dji-mic.rules`, using priority `70` < `73-seat-late.rules`) grants local console-session read/write access via `uaccess` ACLs without world-writable `0666` permissions:
 
 ```udev
 # DJI Mic Mini / Mic 2 / Mic 3 — non-root USB (libusb) and HID (/dev/hidraw*) access
+# Uses rule priority 70 (< 73-seat-late.rules) so systemd-logind uaccess ACLs
+# are attached automatically for the active local desktop session without world-writable permissions.
 SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", ATTR{idProduct}=="4011", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="4011", MODE="0660", TAG+="uaccess"
 ```
@@ -175,7 +177,7 @@ When `dji-mic-tray` is already running, `dji-mic status` and `dji-mic set` autom
 | `dji-mic set` | `<setting> [value] [--tx 1\|2]` | Apply a verified DJI Mic Mini hardware setting (run `dji-mic set` with no args to list all 13 settings) |
 | `dji-mic mute` | `[on\|off\|toggle]` | Mute, unmute, or toggle Linux ALSA/PipeWire capture mute |
 | `dji-mic volume` | `[0-100%\|+5%\|-5%]` | Get or set Linux ALSA/PipeWire capture volume (validates numeric/relative syntax) |
-| `dji-mic udev` | `[--check\|--print-rule\|--install] [--json]` | Check rule state, print `99-dji-mic.rules`, or install/reload `/etc/udev/rules.d/99-dji-mic.rules` |
+| `dji-mic udev` | `[--check\|--print-rule\|--install] [--json]` | Check rule state, print `70-dji-mic.rules`, or install/reload `/etc/udev/rules.d/70-dji-mic.rules` |
 | `dji-mic raw` | `--cmd-id HEX [--cmd-set HEX] [--payload HEX] [--dialect v1\|v2]` | Send a validated hex DUML frame over Interface 6 and print decoded replies |
 
 ### Supported Hardware Settings (`dji-mic set <setting> [value]`)
@@ -251,7 +253,7 @@ Installed via `~/.local/share/applications/dji-mic-tray.desktop` (1 primary `Act
 
 ## Security & Performance Architecture
 
-- **Least-Privilege Device Access (`0660` + `uaccess`)**: `99-dji-mic.rules` restricts raw USB and `/dev/hidraw*` nodes to the active console user session (`TAG+="uaccess"`), and the GUI udev installer executes `pkexec sh -c` directly with the compile-time embedded rule—never executing user-writable binaries as root.
+- **Least-Privilege Device Access (`0660` + `uaccess`)**: `70-dji-mic.rules` (priority `70` < `73-seat-late.rules`) restricts raw USB and `/dev/hidraw*` nodes to the active console user session (`TAG+="uaccess"`), and the GUI udev installer executes `pkexec sh -c` directly with the compile-time embedded rule—never executing user-writable binaries as root.
 - **No Shell Injection & Bounded Subprocesses**: Every external helper (`wpctl`, `pactl`, `amixer`, `pw-record`, `udevadm`, `systemctl`) runs without a shell (`Command::new(...)`), uses input validators (`is_valid_volume_spec`, hex parsers), drains pipes with strict wall-clock timeouts (`run_command_with_timeout`), and reaps detached children (`spawn_reaped`).
 - **Closed HID Command Allowlist (`SAFE_HID_COMMANDS`)**: Only verified audio/display settings in `SETTINGS_SPEC` are exposed; destructive firmware commands stay isolated from normal setting handlers.
 - **Strict DUML Framing & O(1) CRC Verification**: `decode_frame` requires valid CRC-8 header and valid `v1` or `v2` CRC-16 frame checksums (rejecting corrupted frames), uses wrapping `u16` sequence IDs, and checks negative `libusb_bulk_transfer` return codes.

@@ -27,7 +27,7 @@ Item {
             InfoCard {
                 app: tab.app
                 cardTitle: "USB udev Rule & Permission Check (2ca3:4011)"
-                cardSubtitle: "Verifies hardened 0660 + uaccess permissions for DJI Mic Mini USB Interface 6 and hidraw (/etc/udev/rules.d/99-dji-mic.rules)"
+                cardSubtitle: "Verifies hardened 0660 + uaccess permissions for DJI Mic Mini USB Interface 6 and hidraw (/etc/udev/rules.d/70-dji-mic.rules)"
                 rightBadgeText: (controller && controller.udevReady) ? "UDEV VERIFIED" : "ACTION NEEDED"
                 rightBadgeColor: (controller && controller.udevReady) ? tab.app.okCol : tab.app.warnCol
 

@@ -1,3 +1,5 @@
 # DJI Mic Mini / Mic 2 / Mic 3 — non-root USB (libusb) and HID (/dev/hidraw*) access
+# Uses rule priority 70 (< 73-seat-late.rules) so systemd-logind uaccess ACLs
+# are attached automatically for the active local desktop session without world-writable permissions.
 SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", ATTR{idProduct}=="4011", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="4011", MODE="0660", TAG+="uaccess"
