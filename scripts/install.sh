@@ -58,6 +58,7 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 install -Dm644 "$REPO_ROOT/systemd/dji-mic-tray.service" "$HOME/.config/systemd/user/dji-mic-tray.service"
+rm -f "$HOME/.config/systemd/user/default.target.wants/dji-mic-tray.service"
 systemctl --user daemon-reload
 systemctl --user enable dji-mic-tray.service >/dev/null 2>&1 || true
 systemctl --user restart dji-mic-tray.service

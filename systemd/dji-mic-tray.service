@@ -11,4 +11,4 @@ RestartSec=3
 Environment=QT_QUICK_CONTROLS_STYLE=org.kde.desktop
 
 [Install]
-WantedBy=default.target
+WantedBy=graphical-session.target

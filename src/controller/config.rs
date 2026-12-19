@@ -22,7 +22,7 @@ RestartSec=3\n\
 Environment=QT_QUICK_CONTROLS_STYLE=org.kde.desktop\n\
 \n\
 [Install]\n\
-WantedBy=default.target\n"
+WantedBy=graphical-session.target\n"
     )
 }
 
@@ -82,6 +82,9 @@ pub fn apply_start_on_login(enabled: bool, start_minimized: bool) -> (bool, Stri
     let _ = run_command_with_timeout("systemctl", &["--user", "daemon-reload"], timeout);
 
     if enabled {
+        let _ = fs::remove_file(
+            xdg_config_home().join("systemd/user/default.target.wants/dji-mic-tray.service"),
+        );
         if let Ok(out) = run_command_with_timeout(
             "systemctl",
             &["--user", "enable", "dji-mic-tray.service"],
