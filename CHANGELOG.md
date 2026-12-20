@@ -2,13 +2,13 @@
 
 All notable changes to **KDE DJI Mic Mini Control** (`dji-mic-mini-kde`) will be documented in this file.
 
-## [v0.2.6-deps](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.6-deps) — 2026-12-19
+## [v0.2.6-deps](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.6-deps) — 2026-12-20
 
 ### 📦 Bumped Dependencies (1 package)
 
 | Package | Previous | Updated | Scope |
 | :--- | :--- | :--- | :--- |
-| `cc` | `1.14.0` | **`1.15.0`** | Direct (`Cargo.toml`) |
+| `libc` | `0.2.191` | **`0.2.192`** | Direct (`Cargo.toml`) |
 
 ## [v0.2.6](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.6) — 2026-12-09
 
