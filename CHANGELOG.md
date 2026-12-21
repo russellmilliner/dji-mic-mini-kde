@@ -2,6 +2,24 @@
 
 All notable changes to **KDE DJI Mic Mini Control** (`dji-mic-mini-kde`) will be documented in this file.
 
+## [v0.2.7](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.7) — 2026-12-21
+
+### Highlights
+- Update Rust dependencies: cc 1.15.0, libc 0.2.192, find-msvc-tools 0.1.18.
+
+### Commits
+- chore(deps): update dependencies (libc 0.2.192) (94977b6)
+- chore(deps): update dependencies (cc 1.15.0) (62212e5)
+- chore(deps): update dependencies (cc 1.14.0, find-msvc-tools 0.1.18) (18038b7)
+
+### 📦 Bumped Dependencies (3 packages)
+
+| Package | Previous | Updated | Scope |
+| :--- | :--- | :--- | :--- |
+| `cc` | `1.13.0` | **`1.15.0`** | Direct (`Cargo.toml`) |
+| `libc` | `0.2.191` | **`0.2.192`** | Direct (`Cargo.toml`) |
+| `find-msvc-tools` | `0.1.17` | **`0.1.18`** | Lockfile (`Cargo.lock`) |
+
 ## [v0.2.6-deps](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.6-deps) — 2026-12-20
 
 ### 📦 Bumped Dependencies (1 package)
