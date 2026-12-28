@@ -63,11 +63,11 @@ Item {
                 app: tab.app
                 visible: controller ? (!controller.rxConnected || controller.txConnectedCount === 0) : false
                 cardTitle: (controller && !controller.rxConnected)
-                           ? "DJI Mic Mini USB-C Receiver Not Connected"
-                           : "No DJI Mic Mini Wireless Transmitter Linked"
+                           ? "DJI Mic Not Connected"
+                           : "No DJI Mic Wireless Transmitter Linked"
                 cardSubtitle: (controller && !controller.rxConnected)
-                              ? "Plug the DJI Mic Mini Receiver (2ca3:4011) into a USB-C port. Desktop popup alerts are active."
-                              : "The USB-C Receiver is plugged in, but both TX1 and TX2 are powered off or inside the charging case."
+                              ? "Plug in the DJI Mic Mini / Mini 2 USB-C receiver (2ca3:4011/4015/4115) or pair the transmitter in Bluetooth mode."
+                              : "The receiver (or Bluetooth transmitter) is online, but no TX is powered on or linked."
                 rightBadgeText: "ALERT ACTIVE"
                 rightBadgeColor: tab.app.errCol
             }

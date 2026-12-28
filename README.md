@@ -138,6 +138,16 @@ cd dji-mic-mini-kde
 
 ---
 
+## DJI Mic Mini 2 & Bluetooth LE
+
+The same telemetry, battery, and settings stack supports the **DJI Mic Mini 2 / Mini 2S USB receivers** (`2ca3:4015`, `2ca3:4115`, bulk Interface 4 Alternate Setting 1) in addition to the original Mini receiver (`2ca3:4011`).
+
+When no USB receiver is present, `dji-mic-tray` and `dji-mic` automatically fall back to a directly paired **Bluetooth LE** transmitter using BlueZ GATT service `0xFFF0` / characteristic `0xFFF4` (device names `DJI Mic Mini-*`, `DJI Mic Mini 2-*`, `DJI Mic Mini 2S-*`). No udev rule is needed for Bluetooth. Supported BLE controls on Mini / Mini 2 follow the hardware allowlist: `noise-cancel-button`, `tx-auto-off-15m`, and `mic-leds`; Mini 2S additionally exposes noise/lifecycle settings through the same verified command path. USB is preferred whenever a receiver is plugged in, matching DJI's own mode switching.
+
+When the transmitter is connected over Bluetooth Classic (HFP/SPP, as GNOME normally pairs it), the tray reads battery/connected state from BlueZ, and the bundled `dji-mic-bt-audio.service` opens RFCOMM channel 12, decodes the transmitter's **48 kHz / 5 ms LC3plus** audio frames with the vendored liblc3 codec, and exposes a PipeWire virtual source **“DJI Mic Mini 2 (Bluetooth 48 kHz)”**. This bypasses the 16 kHz HFP speech path; select that source in your apps. The installer sets it as the default input when the PipeWire source is already loaded; after a first-time install, restart PipeWire once (or log out and back in) to load the new config. Hardware settings over Bluetooth still require USB or BLE GATT.
+
+---
+
 ## USB & HID `udev` Permissions (`0660` + `uaccess`)
 
 Check rule and device node permissions:
@@ -159,7 +169,11 @@ The embedded rule (`70-dji-mic.rules`, using priority `70` < `73-seat-late.rules
 # Uses rule priority 70 (< 73-seat-late.rules) so systemd-logind uaccess ACLs
 # are attached automatically for the active local desktop session without world-writable permissions.
 SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", ATTR{idProduct}=="4011", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", ATTR{idProduct}=="4015", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", ATTR{idProduct}=="4115", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="4011", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="4015", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="4115", MODE="0660", TAG+="uaccess"
 ```
 
 ---
@@ -287,6 +301,7 @@ Build the self-contained KDE Plasma 6 Flatpak bundle inside `org.kde.Sdk//6.11`:
 
 ## Author & Support
 
+- **Vendored codec**: Google liblc3 v1.1.3 (Apache-2.0) for the 48 kHz LC3plus Bluetooth audio bridge; see `vendor/liblc3/LICENSE` and `vendor/liblc3/UPSTREAM.txt`.
 - **Author**: **Russell Milliner** ([@russellmilliner](https://github.com/russellmilliner))
 - **Repository**: [github.com/russellmilliner/dji-mic-mini-kde](https://github.com/russellmilliner/dji-mic-mini-kde)
 - **Changelog**: [CHANGELOG.md](CHANGELOG.md)

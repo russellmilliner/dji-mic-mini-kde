@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 
 pub const VENDOR_ID: u16 = 0x2CA3;
 pub const PRODUCT_ID: u16 = 0x4011;
+pub const PRODUCT_ID_MINI_2: u16 = 0x4015;
+pub const PRODUCT_ID_MINI_2S: u16 = 0x4115;
+pub const SUPPORTED_PRODUCT_IDS: &[u16] = &[PRODUCT_ID, PRODUCT_ID_MINI_2, PRODUCT_ID_MINI_2S];
 pub const INTERFACE_NUM: c_int = 6;
 pub const EP_OUT: c_uchar = 0x06;
 pub const EP_IN: c_uchar = 0x86;
@@ -28,11 +31,15 @@ pub const LEGACY_UDEV_RULE_PATH: &str = "/etc/udev/rules.d/99-dji-mic.rules";
 pub const UDEV_RULE_CONTENT: &str = include_str!("../70-dji-mic.rules");
 
 pub const UDEV_INSTALL_ONELINER: &str = r#"sudo tee /etc/udev/rules.d/70-dji-mic.rules >/dev/null <<'EOF'
-# DJI Mic Mini / Mic 2 / Mic 3 — non-root USB (libusb) and HID (/dev/hidraw*) access
+# DJI Mic Mini / Mini 2 / Mini 2S / Mic 2 / Mic 3 — non-root USB (libusb) and HID (/dev/hidraw*) access
 # Uses rule priority 70 (< 73-seat-late.rules) so systemd-logind uaccess ACLs
 # are attached automatically for the active local desktop session without world-writable permissions.
 SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", ATTR{idProduct}=="4011", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", ATTR{idProduct}=="4015", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", ATTR{idProduct}=="4115", MODE="0660", TAG+="uaccess"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="4011", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="4015", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2ca3", ATTRS{idProduct}=="4115", MODE="0660", TAG+="uaccess"
 EOF
 sudo rm -f /etc/udev/rules.d/99-dji-mic.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=usb --attr-match=idVendor=2ca3 && sudo udevadm trigger --subsystem-match=hidraw"#;
 
@@ -129,8 +136,9 @@ pub fn get_usb_sysfs_info() -> UsbSysfsInfo {
         }
         let vid = read_trimmed(&dev_dir.join("idVendor")).to_lowercase();
         let pid = read_trimmed(&dev_dir.join("idProduct")).to_lowercase();
-        if vid == "2ca3" && pid == "4011" {
+        if vid == "2ca3" && SUPPORTED_PRODUCT_IDS.iter().any(|p| format!("{:04x}", p) == pid) {
             info.present = true;
+            info.vid_pid = format!("2ca3:{pid}");
             info.sysfs_path = fs::canonicalize(&dev_dir)
                 .unwrap_or_else(|_| dev_dir.clone())
                 .to_string_lossy()
@@ -215,7 +223,10 @@ pub fn check_udev_status(usb_info: Option<&UsbSysfsInfo>) -> UdevStatus {
     if st.rule_installed {
         if let Ok(txt) = fs::read_to_string(rpath) {
             let lower = txt.to_lowercase();
-            let has_ids = lower.contains("2ca3") && lower.contains("4011");
+            let has_ids = lower.contains("2ca3")
+                && lower.contains("4011")
+                && lower.contains("4015")
+                && lower.contains("4115");
             let has_0660 = lower.contains("0660");
             let has_0666 = lower.contains("0666");
             let has_hidraw = lower.contains("hidraw");
@@ -404,6 +415,11 @@ extern "C" {
         dev_handle: *mut libusb_device_handle,
         interface_number: c_int,
     ) -> c_int;
+    fn libusb_set_interface_alt_setting(
+        dev_handle: *mut libusb_device_handle,
+        interface_number: c_int,
+        alternate_setting: c_int,
+    ) -> c_int;
     fn libusb_release_interface(
         dev_handle: *mut libusb_device_handle,
         interface_number: c_int,
@@ -448,6 +464,11 @@ pub struct DjiMicDevice {
     ctx: *mut libusb_context,
     handle: *mut libusb_device_handle,
     claimed: bool,
+    product_id: u16,
+    interface_num: c_int,
+    ep_out: c_uchar,
+    ep_in: c_uchar,
+    alt_setting: Option<c_int>,
     rx_buf: Vec<u8>,
     seq: u16,
     pub status: DeviceStatus,
@@ -467,6 +488,11 @@ impl DjiMicDevice {
             ctx: ptr::null_mut(),
             handle: ptr::null_mut(),
             claimed: false,
+            product_id: PRODUCT_ID,
+            interface_num: INTERFACE_NUM,
+            ep_out: EP_OUT,
+            ep_in: EP_IN,
+            alt_setting: None,
             rx_buf: Vec::new(),
             seq: 1,
             status: DeviceStatus::default(),
@@ -498,38 +524,76 @@ impl DjiMicDevice {
             }
             self.ctx = ctx;
 
-            let handle = libusb_open_device_with_vid_pid(self.ctx, VENDOR_ID, PRODUCT_ID);
+            let mut handle = ptr::null_mut();
+            let mut opened_pid = PRODUCT_ID;
+            for &pid in SUPPORTED_PRODUCT_IDS {
+                let h = libusb_open_device_with_vid_pid(self.ctx, VENDOR_ID, pid);
+                if !h.is_null() {
+                    handle = h;
+                    opened_pid = pid;
+                    break;
+                }
+            }
             if handle.is_null() {
                 let sysfs = get_usb_sysfs_info();
                 self.close();
                 if sysfs.present {
                     return Err(format!(
-                        "Permission denied opening DJI Mic Mini ({}) — install udev rule: {}",
+                        "Permission denied opening DJI Mic ({}) — install udev rule: {}",
                         sysfs.usbfs_node, UDEV_RULE_PATH
                     ));
                 }
-                return Err("DJI Mic Mini USB-C Receiver (2ca3:4011) not found.".to_string());
+                return Err(
+                    "DJI Mic Mini / Mini 2 USB-C Receiver (2ca3:4011/4015/4115) not found."
+                        .to_string(),
+                );
             }
             self.handle = handle;
+            self.product_id = opened_pid;
+            if opened_pid == PRODUCT_ID {
+                self.interface_num = 6;
+                self.ep_out = 0x06;
+                self.ep_in = 0x86;
+                self.alt_setting = None;
+            } else {
+                // Mic Mini 2 / Mini 2S receivers expose vendor bulk on Interface 4
+                // with Alternate Setting 1 (EP 0x04 OUT / 0x84 IN).
+                self.interface_num = 4;
+                self.ep_out = 0x04;
+                self.ep_in = 0x84;
+                self.alt_setting = Some(1);
+            }
             let _ = libusb_set_auto_detach_kernel_driver(self.handle, 1);
 
-            let rc = libusb_claim_interface(self.handle, INTERFACE_NUM);
+            let rc = libusb_claim_interface(self.handle, self.interface_num);
             if rc != 0 {
                 let msg = usb_strerror(rc);
                 self.close();
                 if rc == LIBUSB_ERROR_ACCESS {
                     return Err(format!(
                         "Access denied claiming USB Interface {}: {}",
-                        INTERFACE_NUM, msg
+                        self.interface_num, msg
                     ));
                 }
                 return Err(format!(
                     "Failed to claim USB Interface {}: {}",
-                    INTERFACE_NUM, msg
+                    self.interface_num, msg
                 ));
+            }
+            if let Some(alt) = self.alt_setting {
+                let arc = libusb_set_interface_alt_setting(self.handle, self.interface_num, alt);
+                if arc != 0 {
+                    let msg = usb_strerror(arc);
+                    self.close();
+                    return Err(format!(
+                        "Failed to select USB Interface {} Alternate Setting {}: {}",
+                        self.interface_num, alt, msg
+                    ));
+                }
             }
             self.claimed = true;
             self.status.connected = true;
+            self.status.transport = "usb".to_string();
         }
 
         let _ = self.poll_frames(80);
@@ -541,7 +605,7 @@ impl DjiMicDevice {
         unsafe {
             if !self.handle.is_null() {
                 if self.claimed {
-                    let _ = libusb_release_interface(self.handle, INTERFACE_NUM);
+                    let _ = libusb_release_interface(self.handle, self.interface_num);
                     self.claimed = false;
                 }
                 libusb_close(self.handle);
@@ -575,7 +639,7 @@ impl DjiMicDevice {
         let rc = unsafe {
             libusb_bulk_transfer(
                 self.handle,
-                EP_OUT,
+                self.ep_out,
                 ptr_mut,
                 len_c,
                 &mut transferred,
@@ -604,7 +668,7 @@ impl DjiMicDevice {
         let rc = unsafe {
             libusb_bulk_transfer(
                 self.handle,
-                EP_IN,
+                self.ep_in,
                 buf.as_mut_ptr(),
                 buf.len() as c_int,
                 &mut transferred,
@@ -767,6 +831,8 @@ mod tests {
         assert_eq!(UDEV_RULE_PATH, "/etc/udev/rules.d/70-dji-mic.rules");
         assert!(UDEV_RULE_CONTENT.contains("2ca3"));
         assert!(UDEV_RULE_CONTENT.contains("4011"));
+        assert!(UDEV_RULE_CONTENT.contains("4015"));
+        assert!(UDEV_RULE_CONTENT.contains("4115"));
         assert!(UDEV_RULE_CONTENT.contains("MODE=\"0660\""));
         assert!(UDEV_RULE_CONTENT.contains("TAG+=\"uaccess\""));
         assert!(UDEV_RULE_CONTENT.contains("SUBSYSTEM==\"hidraw\""));

@@ -250,7 +250,7 @@ pub fn build_tray_digest(s: &UiSnapshot) -> u64 {
 }
 
 pub fn build_ui_snapshot_locked(st: &BackendState, nl: &NoiseLearnLiveState) -> UiSnapshot {
-    let rx_ok = st.usb_info.present && st.status.connected;
+    let rx_ok = super::rx_is_connected(st);
     let tx_cnt = if rx_ok { st.status.tx_count() } else { 0 };
     let rx_model = st
         .status
@@ -298,8 +298,17 @@ pub fn build_ui_snapshot_locked(st: &BackendState, nl: &NoiseLearnLiveState) -> 
     }
     .to_string();
 
+    let is_bt = rx_ok && st.status.transport.eq_ignore_ascii_case("bluetooth");
     let overall_status_badge = if !rx_ok {
         "USB RECEIVER DISCONNECTED".to_string()
+    } else if is_bt {
+        let mut parts = Vec::new();
+        for t in st.status.tx.iter().flatten() {
+            if t.connected {
+                parts.push(format!("TX{}: {}%", t.unit, t.battery_percent.unwrap_or(100)));
+            }
+        }
+        format!("BLUETOOTH CONNECTED • {}", parts.join(" & "))
     } else if tx_cnt == 0 {
         "RECEIVER ONLY • NO TX LINKED".to_string()
     } else {
@@ -325,7 +334,24 @@ pub fn build_ui_snapshot_locked(st: &BackendState, nl: &NoiseLearnLiveState) -> 
         .unwrap_or_else(|| "mono".to_string());
 
     let header_subtitle = if !rx_ok {
-        "DJI Mic Mini USB-C Receiver (2ca3:4011) is not plugged in.".to_string()
+        "No DJI Mic device connected (plug in a USB receiver or pair a Bluetooth transmitter)."
+            .to_string()
+    } else if is_bt {
+        let bt_link = if st.status.bluetooth_classic {
+            "Bluetooth Classic (HFP/SPP)"
+        } else {
+            "Bluetooth LE (GATT 0xFFF4)"
+        };
+        format!(
+            "{} (S/N {}, FW {}) • {} • {} Transmitter(s) Linked • PipeWire #{} ({})",
+            rx_model,
+            rx_sn,
+            rx_fw,
+            bt_link,
+            tx_cnt,
+            pw_id_str,
+            setting_stereo.to_uppercase()
+        )
     } else {
         format!(
             "{} (S/N {}, FW {}) • {} Wireless Transmitter(s) Linked • PipeWire #{} ({})",
@@ -468,7 +494,11 @@ pub fn build_ui_snapshot_locked(st: &BackendState, nl: &NoiseLearnLiveState) -> 
             }
         ),
         udev_device_access_status: if !st.usb_info.present {
-            "USB Receiver not currently plugged in".to_string()
+            if is_bt {
+                "Bluetooth LE direct (no USB receiver required)".to_string()
+            } else {
+                "USB Receiver not currently plugged in".to_string()
+            }
         } else {
             format!(
                 "USBFS {}: {} • HID {}: {}",
@@ -812,6 +842,7 @@ pub extern "C" fn rust_init_backend(start_minimized: bool, ui_test_mode: bool) {
                 ),
                 aux_5b05_hex: Some("0000000004000d000101".to_string()),
                 aux_0474_hex: Some("04".to_string()),
+                ..Default::default()
             };
         } else {
             ensure_kde_notifyrc_installed();
@@ -1228,7 +1259,7 @@ pub extern "C" fn rust_send_test_alert() {
     catch_ffi((), || {
         let (ui_test, notif) = {
             let mut st = lock_unpoisoned(get_state());
-            let rx_ok = st.usb_info.present && st.status.connected;
+            let rx_ok = super::rx_is_connected(&st);
             let tx_cnt = if rx_ok { st.status.tx_count() } else { 0 };
             let n = if !rx_ok {
                 record_notification(

@@ -2,7 +2,7 @@
 <component type="desktop-application">
   <id>io.github.russellmilliner.DjiMicMiniControl</id>
   <name>KDE DJI Mic Mini Control</name>
-  <summary>KDE Plasma 6 system tray, USB telemetry &amp; controller for DJI Mic Mini</summary>
+  <summary>KDE Plasma 6 system tray, USB/Bluetooth telemetry &amp; controller for DJI Mic Mini series</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <developer id="io.github.russellmilliner">
@@ -13,7 +13,8 @@
       KDE DJI Mic Mini Control provides a native KDE Plasma 6 / Kirigami 5-tab desktop control center,
       live system tray battery badge, real-time wireless transmitter VU meters, hardware setting toggles,
       USB/HID/DUML protocol inspector, and automatic desktop disconnection popup notifications for the
-      DJI Mic Mini (2ca3:4011) on Linux.
+      DJI Mic Mini / Mini 2 / Mini 2S (USB 2ca3:4011/4015/4115 and Bluetooth LE / Bluetooth Classic) on Linux,
+      including a 48 kHz LC3plus Bluetooth virtual microphone bridge.
     </p>
   </description>
   <launchable type="desktop-id">io.github.russellmilliner.DjiMicMiniControl.desktop</launchable>

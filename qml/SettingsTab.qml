@@ -26,8 +26,8 @@ Item {
             // USB udev Rule Check & Set Card
             InfoCard {
                 app: tab.app
-                cardTitle: "USB udev Rule & Permission Check (2ca3:4011)"
-                cardSubtitle: "Verifies hardened 0660 + uaccess permissions for DJI Mic Mini USB Interface 6 and hidraw (/etc/udev/rules.d/70-dji-mic.rules)"
+                cardTitle: "USB udev Rule & Permission Check (2ca3:4011/4015/4115)"
+                cardSubtitle: "Verifies hardened 0660 + uaccess permissions for DJI Mic Mini / Mini 2 USB receiver interfaces and hidraw (/etc/udev/rules.d/70-dji-mic.rules). Bluetooth LE does not require udev rules."
                 rightBadgeText: (controller && controller.udevReady) ? "UDEV VERIFIED" : "ACTION NEEDED"
                 rightBadgeColor: (controller && controller.udevReady) ? tab.app.okCol : tab.app.warnCol
 
@@ -37,7 +37,7 @@ Item {
                 KeyValueRow {
                     app: tab.app
                     keyText: "udev Rule Definition:"
-                    valText: "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"2ca3\", ATTR{idProduct}==\"4011\", MODE=\"0660\", TAG+=\"uaccess\""
+                    valText: "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"2ca3\", ATTR{idProduct}==\"4011|4015|4115\", MODE=\"0660\", TAG+=\"uaccess\""
                     monoValue: true
                 }
 

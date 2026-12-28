@@ -30,7 +30,7 @@ pub fn record_notification(
 
 pub fn evaluate_alerts(st: &mut BackendState) -> Vec<PendingNotification> {
     let mut pending = Vec::new();
-    let rx_ok = st.usb_info.present && st.status.connected;
+    let rx_ok = super::rx_is_connected(st);
     let tx_cnt = if rx_ok { st.status.tx_count() } else { 0 };
 
     if st.usb_info.present && !st.status.connected {
@@ -46,7 +46,7 @@ pub fn evaluate_alerts(st: &mut BackendState) -> Vec<PendingNotification> {
                 st,
                 NotificationEvent::RxDisconnected,
                 "DJI Mic Mini Disconnected",
-                "The DJI Mic Mini USB-C Receiver (2ca3:4011) is not connected to this PC.",
+                "No DJI Mic USB receiver or Bluetooth transmitter is connected to this PC.",
                 "critical",
             ));
         } else if rx_ok && tx_cnt == 0 && st.config.alert_on_tx_disconnect {
