@@ -14,6 +14,7 @@ fn main() {
 
     let moc_candidates = [
         "/usr/lib/qt6/moc",
+        "/usr/lib/qt6/libexec/moc",
         "/usr/libexec/qt6/moc",
         "/usr/lib/libexec/moc",
         "/usr/lib/x86_64-linux-gnu/qt6/libexec/moc",
@@ -90,4 +91,33 @@ fn main() {
     for lib in libusb.libs {
         println!("cargo:rustc-link-lib={}", lib);
     }
+
+    // Vendored Google liblc3 (Apache-2.0) for decoding the DJI Mic Mini's
+    // 48 kHz / 5 ms / 111-byte LC3plus Bluetooth RFCOMM audio frames.
+    println!("cargo:rerun-if-changed=vendor/liblc3");
+    let lc3_include = PathBuf::from("vendor/liblc3/include");
+    let lc3_src = PathBuf::from("vendor/liblc3/src");
+    let mut lc3 = cc::Build::new();
+    lc3.include(&lc3_include)
+        .include(&lc3_src)
+        .flag_if_supported("-fPIC")
+        .flag_if_supported("-Wno-unused-parameter");
+    for file in [
+        "attdet.c",
+        "bits.c",
+        "bwdet.c",
+        "energy.c",
+        "lc3.c",
+        "ltpf.c",
+        "mdct.c",
+        "plc.c",
+        "sns.c",
+        "spec.c",
+        "tables.c",
+        "tns.c",
+    ] {
+        lc3.file(lc3_src.join(file));
+    }
+    lc3.compile("lc3");
+    println!("cargo:rustc-link-lib=m");
 }

@@ -2,6 +2,8 @@ use dji_mic_mini_kde::audio::{
     get_alsa_card_info, get_alsa_volume, get_pipewire_stream_details, is_valid_volume_spec,
     set_alsa_mute, set_alsa_volume, toggle_alsa_mute,
 };
+use dji_mic_mini_kde::ble::BleDevice;
+use dji_mic_mini_kde::bt_audio::run_bt_audio;
 use dji_mic_mini_kde::device::{
     check_udev_status, get_usb_sysfs_info, install_udev_rule_as_root, query_hid_service_info,
     DjiMicDevice, RawCommandRequest, UDEV_INSTALL_ONELINER, UDEV_RULE_CONTENT, UDEV_RULE_PATH,
@@ -44,6 +46,15 @@ fn build_direct_snapshot() -> serde_json::Value {
             }
             dev.close();
         }
+    } else if std::path::Path::new("/sys/class/bluetooth")
+        .read_dir()
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
+    {
+        if let Ok(mut ble) = BleDevice::connect_default() {
+            status = ble.collect_snapshot(1200);
+            ble.close();
+        }
     }
 
     json!({
@@ -75,8 +86,10 @@ fn print_human_status(snap: &serde_json::Value) {
         udev["summary"].as_str().unwrap_or("")
     );
 
-    if !usb["present"].as_bool().unwrap_or(false) {
-        println!("  USB Status      : DISCONNECTED (2ca3:4011 not present on USB bus)");
+    let transport = duml["transport"].as_str().unwrap_or("usb");
+    let bt_connected = transport == "bluetooth" && duml["connected"].as_bool().unwrap_or(false);
+    if !usb["present"].as_bool().unwrap_or(false) && !bt_connected {
+        println!("  USB Status      : DISCONNECTED (2ca3:4011/4015/4115 not present, no Bluetooth LE link)");
         if !udev_ready {
             println!("  Install Rule    : sudo dji-mic udev --install");
         }
@@ -84,6 +97,22 @@ fn print_human_status(snap: &serde_json::Value) {
         return;
     }
 
+    if bt_connected {
+        let bt_link = if duml["bluetooth_classic"].as_bool().unwrap_or(false) {
+            "Bluetooth Classic HFP/SPP (BlueZ battery)"
+        } else {
+            "Bluetooth LE GATT 0xFFF4"
+        };
+        println!(
+            "  Bluetooth       : {} ({}) • {}",
+            duml["bluetooth_device_name"]
+                .as_str()
+                .or_else(|| duml["rx"]["product_name"].as_str())
+                .unwrap_or("DJI Mic"),
+            duml["bluetooth_address"].as_str().unwrap_or("—"),
+            bt_link
+        );
+    } else {
     println!(
         "  USB Device      : {} — {} ({})",
         usb["manufacturer"].as_str().unwrap_or(""),
@@ -109,11 +138,14 @@ fn print_human_status(snap: &serde_json::Value) {
         "  USB String S/N  : {}",
         usb["usb_serial"].as_str().unwrap_or("—")
     );
+    }
     println!("------------------------------------------------------------------------");
 
     if !duml["connected"].as_bool().unwrap_or(false) {
-        println!("  DUML Interface 6: DISCONNECTED / PERMISSION DENIED");
-        println!("  Fix Permissions : sudo dji-mic udev --install");
+        println!("  DUML Interface  : DISCONNECTED / PERMISSION DENIED");
+        if !bt_connected {
+            println!("  Fix Permissions : sudo dji-mic udev --install");
+        }
         println!("========================================================================");
         return;
     }
@@ -259,6 +291,29 @@ fn print_usage() {
     println!("  volume [0-100%|+5%|-5%]                Get or set Linux ALSA capture volume");
     println!("  udev [--check|--print-rule|--install]  Check or install /etc/udev/rules.d/70-dji-mic.rules");
     println!("  raw --cmd-id HEX [--cmd-set HEX] [--payload HEX] [--dialect v1|v2] Send raw DUML frame");
+    println!("  Bluetooth LE (GATT 0xFFF4) is used automatically when no USB receiver is present.");
+    println!("  bt-audio [--address MAC]               Run the 48 kHz LC3plus Bluetooth virtual-mic bridge");
+}
+
+enum LiveDevice {
+    Usb(DjiMicDevice),
+    Ble(BleDevice),
+}
+
+impl LiveDevice {
+    fn poll(&mut self, timeout_ms: u32) -> Result<(), String> {
+        match self {
+            Self::Usb(d) => d.poll_frames(timeout_ms).map(|_| ()),
+            Self::Ble(d) => d.poll_frames(timeout_ms).map(|_| ()),
+        }
+    }
+
+    fn status(&self) -> &DeviceStatus {
+        match self {
+            Self::Usb(d) => &d.status,
+            Self::Ble(d) => &d.status,
+        }
+    }
 }
 
 fn parse_hex_u8(flag: &str, raw: &str) -> Result<u8, String> {
@@ -319,22 +374,28 @@ fn main() {
                     }
                 }
             }
-            let mut dev = DjiMicDevice::new();
-            if let Err(e) = dev.open() {
-                eprintln!("Error: {}", e);
-                std::process::exit(1);
-            }
+            let mut usb_dev = DjiMicDevice::new();
+            let mut dev = match usb_dev.open() {
+                Ok(()) => LiveDevice::Usb(usb_dev),
+                Err(usb_err) => match BleDevice::connect_default() {
+                    Ok(ble) => LiveDevice::Ble(ble),
+                    Err(ble_err) => {
+                        eprintln!("Error: {} / Bluetooth: {}", usb_err, ble_err);
+                        std::process::exit(1);
+                    }
+                },
+            };
             loop {
                 let deadline = Instant::now() + Duration::from_secs_f64(interval);
                 while Instant::now() < deadline {
-                    if dev.poll_frames(40).is_err() {
+                    if dev.poll(40).is_err() {
                         break;
                     }
                 }
                 if as_json {
-                    println!("{}", serde_json::to_string(&dev.status).unwrap_or_default());
+                    println!("{}", serde_json::to_string(dev.status()).unwrap_or_default());
                 } else {
-                    let s = &dev.status;
+                    let s = dev.status();
                     let rx_sn = s
                         .rx
                         .as_ref()
@@ -415,17 +476,37 @@ fn main() {
                 }
             }
 
-            let mut dev = DjiMicDevice::new();
-            if let Err(e) = dev.open() {
-                eprintln!("Error: {}", e);
-                std::process::exit(1);
-            }
-            match dev.set_setting(setting, &value, tx_unit) {
+            let mut usb_dev = DjiMicDevice::new();
+            let result = if usb_dev.open().is_ok() {
+                usb_dev.set_setting(setting, &value, tx_unit)
+            } else {
+                match BleDevice::connect_default() {
+                    Ok(mut ble) => ble.set_setting(setting, &value, tx_unit),
+                    Err(e) => Err(e),
+                }
+            };
+            match result {
                 Ok(_) => println!("Applied {} = {}", setting, value),
                 Err(e) => {
                     eprintln!("Error: {}", e);
                     std::process::exit(1);
                 }
+            }
+        }
+        "bt-audio" => {
+            let mut address: Option<String> = None;
+            let mut i = 1;
+            while i < args.len() {
+                if args[i] == "--address" && i + 1 < args.len() {
+                    address = Some(args[i + 1].clone());
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            if let Err(e) = run_bt_audio(address) {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
             }
         }
         "mute" => {

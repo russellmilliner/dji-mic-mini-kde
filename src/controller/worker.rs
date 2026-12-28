@@ -6,6 +6,7 @@ use super::{
     build_full_snapshot_from, emit_config_changed, emit_state_changed, emit_tray_changed,
     get_state, AiNcMode,
 };
+use crate::ble::BleDevice;
 use crate::audio::{
     get_alsa_card_info, get_alsa_volume, get_noise_learn_live_state, get_pipewire_stream_details,
     is_alsa_card_capturing, maybe_run_adaptive_micro_learn, recompute_profile_for_strength,
@@ -122,6 +123,59 @@ fn apply_setting_on_device(
     Ok((ack || matched, matched))
 }
 
+fn apply_setting_on_ble(
+    ble_slot: &mut Option<BleDevice>,
+    setting: &str,
+    value: &str,
+    tx_unit: Option<i32>,
+) -> Result<(bool, bool), String> {
+    if find_setting_spec(setting).is_none() {
+        return Err(format!(
+            "Setting '{}' is not in the verified allowlist.",
+            setting
+        ));
+    }
+    let Some(ref mut dev) = *ble_slot else {
+        return Err("DJI Mic Bluetooth transmitter is not connected.".to_string());
+    };
+    if !dev.is_open() {
+        return Err("DJI Mic Bluetooth transmitter is not connected.".to_string());
+    }
+    let ack = dev.set_setting(setting, value, tx_unit)?;
+    let updated_status = dev.status.clone();
+    let matched = updated_status
+        .settings
+        .get(setting)
+        .map(|v| v == value)
+        .unwrap_or(false);
+    {
+        let mut st = lock_unpoisoned(get_state());
+        st.status = updated_status;
+        st.last_action_message = format!("Applied {} = {} (Bluetooth)", setting, value);
+        log_event(
+            &mut st,
+            &format!("Bluetooth setting updated: {} -> {}", setting, value),
+        );
+    }
+    Ok((ack || matched, matched))
+}
+
+fn apply_setting_any(
+    usb_slot: &mut Option<DjiMicDevice>,
+    ble_slot: &mut Option<BleDevice>,
+    setting: &str,
+    value: &str,
+    tx_unit: Option<i32>,
+) -> Result<(bool, bool), String> {
+    if usb_slot.as_ref().map(|d| d.is_open()).unwrap_or(false) {
+        apply_setting_on_device(usb_slot, setting, value, tx_unit)
+    } else if ble_slot.as_ref().map(|d| d.is_open()).unwrap_or(false) {
+        apply_setting_on_ble(ble_slot, setting, value, tx_unit)
+    } else {
+        Err("No DJI Mic device is connected (USB receiver or Bluetooth transmitter).".to_string())
+    }
+}
+
 pub fn start_worker_thread() {
     let (tx, rx) = mpsc::channel::<WorkerCmd>();
     if WORKER_TX.set(tx).is_err() {
@@ -133,8 +187,18 @@ pub fn start_worker_thread() {
         .spawn(move || worker_loop(rx));
 }
 
+fn bluetooth_adapter_present() -> bool {
+    std::fs::read_dir("/sys/class/bluetooth")
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
+}
+
 fn worker_loop(rx: mpsc::Receiver<WorkerCmd>) {
     let mut usb_dev: Option<DjiMicDevice> = None;
+    let mut ble_dev: Option<BleDevice> = None;
+    let mut ble_connecting = false;
+    let mut last_ble_attempt: Option<Instant> = None;
+    let (ble_tx, ble_rx) = mpsc::channel::<Result<BleDevice, String>>();
     let mut first_run = true;
 
     loop {
@@ -149,6 +213,7 @@ fn worker_loop(rx: mpsc::Receiver<WorkerCmd>) {
             handle_cmd(
                 cmd,
                 &mut usb_dev,
+                &mut ble_dev,
                 &mut force_slow,
                 &mut force_emit_ui,
                 &mut force_emit_tray,
@@ -162,14 +227,29 @@ fn worker_loop(rx: mpsc::Receiver<WorkerCmd>) {
             if let Some(mut d) = usb_dev.take() {
                 d.close();
             }
+            if let Some(mut d) = ble_dev.take() {
+                d.close();
+            }
             break;
         }
 
-        poll_once(&mut usb_dev, force_slow, force_emit_ui, force_emit_tray);
+        poll_once(
+            &mut usb_dev,
+            &mut ble_dev,
+            &mut ble_connecting,
+            &mut last_ble_attempt,
+            &ble_tx,
+            &ble_rx,
+            force_slow,
+            force_emit_ui,
+            force_emit_tray,
+        );
 
         let wait_dur = {
             let st = lock_unpoisoned(get_state());
-            let active_tx = st.usb_info.present && st.status.connected && st.status.tx_count() > 0;
+            let device_present = st.usb_info.present
+                || (st.status.transport == "bluetooth" && st.status.connected);
+            let active_tx = device_present && st.status.connected && st.status.tx_count() > 0;
             if st.window_visible || active_tx {
                 Duration::from_millis(250)
             } else {
@@ -185,6 +265,7 @@ fn worker_loop(rx: mpsc::Receiver<WorkerCmd>) {
                 handle_cmd(
                     cmd,
                     &mut usb_dev,
+                    &mut ble_dev,
                     &mut f_slow,
                     &mut f_ui,
                     &mut f_tray,
@@ -194,10 +275,23 @@ fn worker_loop(rx: mpsc::Receiver<WorkerCmd>) {
                     if let Some(mut d) = usb_dev.take() {
                         d.close();
                     }
+                    if let Some(mut d) = ble_dev.take() {
+                        d.close();
+                    }
                     break;
                 }
                 if f_slow || f_ui || f_tray {
-                    poll_once(&mut usb_dev, f_slow, f_ui, f_tray);
+                    poll_once(
+                        &mut usb_dev,
+                        &mut ble_dev,
+                        &mut ble_connecting,
+                        &mut last_ble_attempt,
+                        &ble_tx,
+                        &ble_rx,
+                        f_slow,
+                        f_ui,
+                        f_tray,
+                    );
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -209,6 +303,7 @@ fn worker_loop(rx: mpsc::Receiver<WorkerCmd>) {
 fn handle_cmd(
     cmd: WorkerCmd,
     usb_dev: &mut Option<DjiMicDevice>,
+    ble_dev: &mut Option<BleDevice>,
     force_slow: &mut bool,
     force_emit_ui: &mut bool,
     force_emit_tray: &mut bool,
@@ -244,7 +339,7 @@ fn handle_cmd(
             tx_unit,
             reply,
         } => {
-            let res = apply_setting_on_device(usb_dev, &setting, &value, tx_unit);
+            let res = apply_setting_any(usb_dev, ble_dev, &setting, &value, tx_unit);
             match &res {
                 Ok((_, _)) => {}
                 Err(e) => {
@@ -317,14 +412,16 @@ fn handle_cmd(
             if matches!(mode, AiNcMode::LearnedAi | AiNcMode::Adaptive) {
                 let prof = get_noise_learn_live_state().profile;
                 if prof.learned {
-                    let _ = apply_setting_on_device(
+                    let _ = apply_setting_any(
                         usb_dev,
+                        ble_dev,
                         "noise-cancel",
                         &prof.recommended_hw_nc_mode,
                         None,
                     );
-                    let _ = apply_setting_on_device(
+                    let _ = apply_setting_any(
                         usb_dev,
+                        ble_dev,
                         "low-cut",
                         &prof.recommended_hw_low_cut,
                         None,
@@ -351,8 +448,9 @@ fn handle_cmd(
             recompute_profile_for_strength(clamped, vmic);
             let prof = get_noise_learn_live_state().profile;
             if matches!(mode, AiNcMode::LearnedAi | AiNcMode::Adaptive) {
-                let _ = apply_setting_on_device(
+                let _ = apply_setting_any(
                     usb_dev,
+                    ble_dev,
                     "noise-cancel",
                     &prof.recommended_hw_nc_mode,
                     None,
@@ -430,6 +528,11 @@ fn handle_cmd(
 
 fn poll_once(
     usb_dev: &mut Option<DjiMicDevice>,
+    ble_dev: &mut Option<BleDevice>,
+    ble_connecting: &mut bool,
+    last_ble_attempt: &mut Option<Instant>,
+    ble_tx: &mpsc::Sender<Result<BleDevice, String>>,
+    ble_rx: &mpsc::Receiver<Result<BleDevice, String>>,
     force_slow: bool,
     force_emit_ui: bool,
     force_emit_tray: bool,
@@ -437,8 +540,9 @@ fn poll_once(
     let now = Instant::now();
     let (ui_test_mode, quitting, slow_due) = {
         let st = lock_unpoisoned(get_state());
-        let slow_interval = if st.window_visible || (st.usb_info.present && st.status.tx_count() > 0)
-        {
+        let device_present = st.usb_info.present
+            || (st.status.transport == "bluetooth" && st.status.connected);
+        let slow_interval = if st.window_visible || (device_present && st.status.tx_count() > 0) {
             Duration::from_millis(3000)
         } else {
             Duration::from_millis(6000)
@@ -507,9 +611,82 @@ fn poll_once(
         if let Some(mut dev) = usb_dev.take() {
             dev.close();
         }
-        let mut st = lock_unpoisoned(get_state());
-        st.status = DeviceStatus::default();
+
+        // No USB receiver present: try direct Bluetooth LE (GATT 0xFFF4).
+        // Prefer USB when it is plugged in, matching DJI's own auto-switch behavior.
+        while let Ok(result) = ble_rx.try_recv() {
+            *ble_connecting = false;
+            match result {
+                Ok(dev) => {
+                    let msg = format!(
+                        "Bluetooth connected: {} ({})",
+                        dev.device_name(),
+                        dev.address()
+                    );
+                    if let Some(mut old) = ble_dev.replace(dev) {
+                        old.close();
+                    }
+                    let mut st = lock_unpoisoned(get_state());
+                    st.status = ble_dev.as_ref().map(|d| d.status.clone()).unwrap_or_default();
+                    st.last_action_message = msg.clone();
+                    log_event(&mut st, &msg);
+                }
+                Err(_) => {}
+            }
+        }
+        let retry_due = last_ble_attempt
+            .map(|t| t.elapsed() >= Duration::from_secs(6))
+            .unwrap_or(true);
+        if ble_dev.is_none()
+            && !*ble_connecting
+            && retry_due
+            && bluetooth_adapter_present()
+        {
+            *ble_connecting = true;
+            *last_ble_attempt = Some(Instant::now());
+            let tx = ble_tx.clone();
+            let _ = thread::Builder::new()
+                .name("dji-ble-connect".to_string())
+                .spawn(move || {
+                    let _ = tx.send(BleDevice::connect_default());
+                });
+        }
+
+        if let Some(ref mut dev) = *ble_dev {
+            let mut disconnected = false;
+            for _ in 0..3 {
+                match dev.poll_frames(15) {
+                    Ok(frames) => {
+                        if frames.is_empty() {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+            if disconnected {
+                dev.close();
+                *ble_dev = None;
+                let mut st = lock_unpoisoned(get_state());
+                st.status = DeviceStatus::default();
+                st.last_action_message = "Bluetooth transmitter disconnected".to_string();
+            } else {
+                let mut st = lock_unpoisoned(get_state());
+                st.status = dev.status.clone();
+            }
+        } else {
+            let mut st = lock_unpoisoned(get_state());
+            if st.status.transport == "bluetooth" || st.status.connected {
+                st.status = DeviceStatus::default();
+            }
+        }
     } else {
+        if let Some(mut dev) = ble_dev.take() {
+            dev.close();
+        }
         if usb_dev.as_ref().map(|d| !d.is_open()).unwrap_or(true) {
             let mut dev = DjiMicDevice::new();
             if dev.open().is_ok() {

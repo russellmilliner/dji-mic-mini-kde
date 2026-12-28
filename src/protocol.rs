@@ -242,6 +242,17 @@ pub struct TxInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceStatus {
     pub connected: bool,
+    /// "usb" for the 2.4 GHz receiver, "bluetooth" for a direct BLE transmitter link.
+    #[serde(default = "default_transport")]
+    pub transport: String,
+    #[serde(default)]
+    pub bluetooth_device_name: Option<String>,
+    #[serde(default)]
+    pub bluetooth_address: Option<String>,
+    /// True when the active Bluetooth link is Classic BR/EDR (HFP/SPP) rather
+    /// than direct BLE GATT. BlueZ exposes battery for this link.
+    #[serde(default)]
+    pub bluetooth_classic: bool,
     pub dialect: DumlDialect,
     pub gain_dial_db: Option<i32>,
     pub nc_enabled: Option<bool>,
@@ -257,10 +268,18 @@ pub struct DeviceStatus {
     pub aux_0474_hex: Option<String>,
 }
 
+fn default_transport() -> String {
+    "usb".to_string()
+}
+
 impl Default for DeviceStatus {
     fn default() -> Self {
         Self {
             connected: false,
+            transport: default_transport(),
+            bluetooth_device_name: None,
+            bluetooth_address: None,
+            bluetooth_classic: false,
             dialect: DumlDialect::V1,
             gain_dial_db: None,
             nc_enabled: None,
@@ -311,6 +330,15 @@ pub fn detect_dialect(raw: &[u8]) -> Option<DumlDialect> {
             return Some(DumlDialect::V1);
         } else if raw[11] == 0x03 {
             return Some(DumlDialect::V2);
+        }
+        // DJI Mic Mini 2 / Mini 2S USB receivers place the action/block type at
+        // payload offset 3 in addition to (or instead of) payload offset 0.
+        if raw.len() > 14 {
+            if raw[14] == 0x03 {
+                return Some(DumlDialect::V2);
+            } else if raw[14] == 0x00 {
+                return Some(DumlDialect::V1);
+            }
         }
     }
     None
@@ -975,6 +1003,315 @@ pub fn apply_frame_to_status(frame: &DumlFrame, status: &mut DeviceStatus) {
     }
 }
 
+/// DJI Mic direct-Bluetooth control characteristic (service 0xFFF0, characteristic 0xFFF4).
+pub const BLE_SERVICE_UUID: &str = "0000fff0-0000-1000-8000-00805f9b34fb";
+pub const BLE_CHAR_UUID: &str = "0000fff4-0000-1000-8000-00805f9b34fb";
+
+/// Build a DUML command frame for a directly-connected BLE transmitter.
+///
+/// Mic Mini / Mic Mini 2 use the compact 19-byte `send_old` framing
+/// (destination 0x3A, 16-bit command at payload offset 2). Mic Mini 2S uses
+/// the 22-byte target-addressed framing (destination 0x3A, command at offset 5).
+pub fn build_ble_command_packet(
+    setting: &str,
+    value: &str,
+    seq: u16,
+    is_mini_2s: bool,
+) -> Result<Vec<u8>, String> {
+    let spec = find_setting_spec(setting)
+        .ok_or_else(|| format!("Unknown setting '{}'", setting))?;
+    let val_norm = value.trim().to_lowercase();
+    let &(_, wire_val) = spec
+        .allowed_values
+        .iter()
+        .find(|(k, _)| *k == val_norm)
+        .ok_or_else(|| format!("Invalid value '{}' for '{}'", value, setting))?;
+
+    let cmd_id: u16 = if is_mini_2s {
+        match setting {
+            "noise-cancel" => 0x001D,
+            "noise-cancel-power" => 0x000E,
+            "noise-cancel-button" => 0x000F,
+            "low-cut" => 0x0003,
+            "clip-limiter" => 0x0024,
+            "tx-auto-off-15m" => 0x0010,
+            "mic-leds" => 0x000A,
+            "voice-tone" => 0x0029,
+            _ => return Err(format!("Setting '{}' is not supported over Bluetooth on Mic Mini 2S", setting)),
+        }
+    } else {
+        match setting {
+            "noise-cancel-button" => 0x000F,
+            "tx-auto-off-15m" => 0x0010,
+            "mic-leds" => 0x000A,
+            _ => return Err(format!("Setting '{}' is not supported over Bluetooth on DJI Mic Mini / Mini 2", setting)),
+        }
+    };
+
+    let mut pkt = if is_mini_2s {
+        vec![
+            SOF,
+            22,
+            VERSION,
+            0,
+            0x02,
+            0x3A,
+            (seq & 0xFF) as u8,
+            (seq >> 8) as u8,
+            0x40,
+            CMD_SET_MIC,
+            CMD_ID_SET_PARAM,
+            0x02,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            (cmd_id & 0xFF) as u8,
+            (cmd_id >> 8) as u8,
+            0x01,
+            wire_val,
+        ]
+    } else {
+        vec![
+            SOF,
+            19,
+            VERSION,
+            0,
+            0x02,
+            0x3A,
+            (seq & 0xFF) as u8,
+            (seq >> 8) as u8,
+            0x40,
+            CMD_SET_MIC,
+            CMD_ID_SET_PARAM,
+            0x00,
+            0x00,
+            (cmd_id & 0xFF) as u8,
+            (cmd_id >> 8) as u8,
+            0x01,
+            wire_val,
+        ]
+    };
+    pkt[3] = crc8(&pkt[..3], CRC8_INIT);
+    let crc = calc_frame_crc16_bytes(&pkt, DumlDialect::V2);
+    pkt.extend_from_slice(&crc);
+    Ok(pkt)
+}
+
+fn ensure_ble_rx(
+    status: &mut DeviceStatus,
+    device_name: &str,
+    serial: Option<String>,
+    firmware: Option<String>,
+) {
+    let rx = status.rx.get_or_insert_with(RxInfo::default);
+    rx.hardware_model = Some(device_name.to_string());
+    rx.product_name = Some(format!("{} (Bluetooth)", device_name));
+    if serial.is_some() {
+        rx.serial = serial;
+    }
+    if firmware.is_some() {
+        rx.firmware = firmware;
+    }
+}
+
+/// Decode notifications from the direct-BLE GATT characteristic (0xFFF4).
+pub fn apply_ble_frame_to_status(
+    frame: &DumlFrame,
+    status: &mut DeviceStatus,
+    device_name: &str,
+    is_mini_2s: bool,
+) {
+    if frame.cmd_set != CMD_SET_MIC || frame.cmd_id != CMD_ID_STATUS_PUSH {
+        return;
+    }
+    let data = &frame.payload;
+    status.transport = "bluetooth".to_string();
+    status.bluetooth_device_name = Some(device_name.to_string());
+    status.dialect = DumlDialect::V2;
+    status.connected = true;
+    status.last_sequence = frame.seq;
+    status.heartbeat_count += 1;
+    status.last_heartbeat_hex = Some(hex_encode(&frame.raw));
+
+    ensure_tx_slots(status);
+    let prev_tx = status.tx.first().and_then(|t| t.as_ref()).cloned();
+    let prev_serial = prev_tx.as_ref().and_then(|t| t.serial.clone());
+    let prev_firmware = prev_tx.as_ref().and_then(|t| t.firmware.clone());
+    let prev_serial_rx = status.rx.as_ref().and_then(|r| r.serial.clone());
+    let prev_firmware_rx = status.rx.as_ref().and_then(|r| r.firmware.clone());
+
+    if is_mini_2s {
+        if data.len() < 4 {
+            return;
+        }
+        let block_type = data[3];
+        let mut tx = prev_tx.unwrap_or_else(|| TxInfo {
+            unit: 1,
+            connected: true,
+            product_name: Some(device_name.to_string()),
+            ..Default::default()
+        });
+        tx.unit = 1;
+        tx.connected = true;
+        tx.product_name = Some(device_name.to_string());
+
+        match block_type {
+            0x01 => {
+                if data.len() >= 27 {
+                    let serial = parse_ascii_string(&data[13..27]);
+                    let fw = format!(
+                        "{:02}.{:02}.{:02}.{:02}",
+                        data[12], data[11], data[10], data[9]
+                    );
+                    tx.serial = if serial.is_empty() { None } else { Some(serial.clone()) };
+                    tx.firmware = Some(fw.clone());
+                    ensure_ble_rx(status, device_name, Some(serial), Some(fw));
+                }
+            }
+            0x02 => {
+                if data.len() >= 21 {
+                    let bat = ((data[10] >> 2) & 0x07) as i32;
+                    tx.battery = Some(bat);
+                    tx.battery_percent = battery_code_to_percent(Some(bat));
+                    tx.charging = (data[10] & 0x02) != 0;
+                    tx.nc_enabled = Some((data[10] & 0x01) != 0);
+                    tx.nc_mode = Some(
+                        if (data[9] & 0x20) != 0 { "strong" } else { "basic" }.to_string(),
+                    );
+                    tx.nc_button_enabled = Some((data[9] & 0x80) != 0);
+                    tx.auto_off_15m = Some((data[9] & 0x10) != 0);
+                    let led_off = (data[9] & 0x02) != 0;
+                    tx.leds_enabled = Some(!led_off);
+                    tx.low_cut = Some((data[12] & 0x20) != 0);
+                    tx.voice_tone = Some(
+                        if (data[12] & 0x80) != 0 {
+                            "bright"
+                        } else if (data[12] & 0x40) != 0 {
+                            "rich"
+                        } else {
+                            "standard"
+                        }
+                        .to_string(),
+                    );
+                    tx.raw_state_byte = Some(data[9]);
+                    tx.raw_flags_byte = Some(data[10]);
+                    tx.raw_led_byte = Some(data[12]);
+
+                    status.settings.insert(
+                        "noise-cancel".to_string(),
+                        if (data[9] & 0x20) != 0 { "strong" } else { "basic" }.to_string(),
+                    );
+                    status.settings.insert(
+                        "noise-cancel-power".to_string(),
+                        if (data[10] & 0x01) != 0 { "on" } else { "off" }.to_string(),
+                    );
+                    status.settings.insert(
+                        "noise-cancel-button".to_string(),
+                        if (data[9] & 0x80) != 0 { "on" } else { "off" }.to_string(),
+                    );
+                    status.settings.insert(
+                        "tx-auto-off-15m".to_string(),
+                        if (data[9] & 0x10) != 0 { "on" } else { "off" }.to_string(),
+                    );
+                    status.settings.insert(
+                        "mic-leds".to_string(),
+                        if led_off { "off" } else { "on" }.to_string(),
+                    );
+                    status.settings.insert(
+                        "low-cut".to_string(),
+                        if (data[12] & 0x20) != 0 { "on" } else { "off" }.to_string(),
+                    );
+                    status.settings.insert(
+                        "clip-limiter".to_string(),
+                        if (data[11] & 0x04) != 0 { "on" } else { "off" }.to_string(),
+                    );
+                    status.settings.insert(
+                        "loudness-balance".to_string(),
+                        if (data[14] & 0x80) != 0 { "on" } else { "off" }.to_string(),
+                    );
+                    status.settings.insert(
+                        "tx-recording".to_string(),
+                        if (data[12] & 0x10) != 0 { "on" } else { "off" }.to_string(),
+                    );
+                    status.settings.insert(
+                        "tx-vibration".to_string(),
+                        if (data[12] & 0x01) != 0 { "on" } else { "off" }.to_string(),
+                    );
+                }
+            }
+            _ => {}
+        }
+        let serial = tx.serial.clone().or(prev_serial_rx);
+        let firmware = tx.firmware.clone().or(prev_firmware_rx);
+        ensure_ble_rx(status, device_name, serial, firmware);
+        status.tx = vec![Some(tx), None];
+        return;
+    }
+
+    // Mic Mini / Mic Mini 2 direct-BLE status packet (compact 19-byte command framing).
+    if data.len() < 7 || data[0] != 0x01 {
+        return;
+    }
+    let serial = if data.len() > 12 {
+        let len = (data[11] as usize).min(data.len().saturating_sub(12));
+        let s = parse_ascii_string(&data[12..12 + len]);
+        if s.is_empty() { None } else { Some(s) }
+    } else {
+        prev_serial
+    };
+    let firmware = if data.len() >= 11 {
+        Some(format!(
+            "{:02}.{:02}.{:02}.{:02}",
+            data[7], data[8], data[9], data[10]
+        ))
+    } else {
+        prev_firmware
+    };
+    let bat = ((data[4] >> 2) & 0x07) as i32;
+    let nc_button = (data[3] & 0x80) != 0;
+    let auto_off = (data[3] & 0x10) != 0;
+    let led_off = (data[6] & 0x80) != 0;
+
+    let tx = TxInfo {
+        unit: 1,
+        connected: true,
+        serial: serial.clone(),
+        firmware: firmware.clone(),
+        product_name: Some(device_name.to_string()),
+        voice_tone: Some("standard".to_string()),
+        charging: (data[4] & 0x02) != 0,
+        battery: Some(bat),
+        battery_percent: battery_code_to_percent(Some(bat)),
+        nc_enabled: prev_tx.as_ref().and_then(|t| t.nc_enabled),
+        nc_mode: prev_tx.as_ref().and_then(|t| t.nc_mode.clone()),
+        low_cut: prev_tx.as_ref().and_then(|t| t.low_cut),
+        auto_off_15m: Some(auto_off),
+        nc_button_enabled: Some(nc_button),
+        leds_enabled: Some(!led_off),
+        level: prev_tx.as_ref().and_then(|t| t.level),
+        raw_state_byte: Some(data[3]),
+        raw_flags_byte: Some(data[4]),
+        raw_led_byte: Some(data[6]),
+        ..Default::default()
+    };
+
+    status.settings.insert(
+        "noise-cancel-button".to_string(),
+        if nc_button { "on" } else { "off" }.to_string(),
+    );
+    status.settings.insert(
+        "tx-auto-off-15m".to_string(),
+        if auto_off { "on" } else { "off" }.to_string(),
+    );
+    status.settings.insert(
+        "mic-leds".to_string(),
+        if led_off { "off" } else { "on" }.to_string(),
+    );
+    ensure_ble_rx(status, device_name, serial, firmware);
+    status.tx = vec![Some(tx), None];
+}
+
 #[derive(Debug, Clone)]
 pub struct SettingSpec {
     pub name: &'static str,
@@ -1427,5 +1764,98 @@ mod tests {
         assert_eq!(gain_step_to_db(3), Some(0));
         assert_eq!(gain_step_to_db(5), Some(12));
         assert_eq!(hex_encode(&[0x55, 0x0A, 0xFF, 0x00]), "550aff00");
+    }
+
+    #[test]
+    fn test_ble_command_framing_mic_mini_and_mini_2() {
+        let pkt = build_ble_command_packet("mic-leds", "off", 7, false).unwrap();
+        assert_eq!(pkt.len(), 19);
+        let dec = decode_frame(&pkt).expect("BLE command frame should decode");
+        assert_eq!(dec.sender, 0x02);
+        assert_eq!(dec.receiver, 0x3A);
+        assert_eq!(dec.cmd_set, CMD_SET_MIC);
+        assert_eq!(dec.cmd_id, CMD_ID_SET_PARAM);
+        assert_eq!(dec.payload, vec![0x00, 0x00, 0x0A, 0x00, 0x01, 0x02]);
+        assert!(build_ble_command_packet("stereo", "mono", 1, false).is_err());
+
+        let pkt2s = build_ble_command_packet("noise-cancel", "strong", 8, true).unwrap();
+        assert_eq!(pkt2s.len(), 22);
+        let dec2s = decode_frame(&pkt2s).expect("BLE 2S command frame should decode");
+        assert_eq!(dec2s.payload[0..4], [0x02, 0x00, 0x00, 0x00]);
+        assert_eq!(dec2s.payload[5..9], [0x1D, 0x00, 0x01, 0x01]);
+    }
+
+    #[test]
+    fn test_ble_status_decode_mic_mini_2() {
+        // Mirrors the compact 0x5B/0x03 notification from dji-mic-mo-ble.py:
+        // data[0]=0x01, battery/charging in data[4], LED/auto-off/NC-button in
+        // data[3]/data[6], firmware data[7..11], serial length at data[11].
+        let mut data = vec![0u8; 26];
+        data[0] = 0x01;
+        data[3] = 0x90; // auto-off on (0x10) + NC button on (0x80)
+        data[4] = (2 << 2) | 0x02; // battery gauge 2 (~85%), charging
+        data[6] = 0x80; // mic LED off
+        data[7..11].copy_from_slice(&[2, 3, 17, 0]);
+        data[11] = 14;
+        data[12..26].copy_from_slice(b"8PDXN5E035JPX5");
+
+        let pkt = make_duml_frame([0x3A, 0x02], 55, 0x00, CMD_SET_MIC, CMD_ID_STATUS_PUSH, &data);
+        let frame = decode_frame(&pkt).expect("BLE notification frame should decode");
+        let mut st = DeviceStatus::default();
+        apply_ble_frame_to_status(&frame, &mut st, "DJI Mic Mini 2", false);
+        assert_eq!(st.transport, "bluetooth");
+        assert!(st.connected);
+        let tx = st.tx[0].as_ref().unwrap();
+        assert_eq!(tx.serial.as_deref(), Some("8PDXN5E035JPX5"));
+        assert_eq!(tx.firmware.as_deref(), Some("02.03.17.00"));
+        assert_eq!(tx.battery_percent, Some(85));
+        assert!(tx.charging);
+        assert_eq!(tx.auto_off_15m, Some(true));
+        assert_eq!(tx.nc_button_enabled, Some(true));
+        assert_eq!(tx.leds_enabled, Some(false));
+        assert_eq!(st.settings.get("tx-auto-off-15m").map(String::as_str), Some("on"));
+        assert_eq!(st.settings.get("mic-leds").map(String::as_str), Some("off"));
+    }
+
+    #[test]
+    fn test_ble_status_decode_mic_mini_2s_identity_and_status() {
+        let mut identity = vec![0u8; 27];
+        identity[3] = 0x01;
+        identity[9..13].copy_from_slice(&[2, 3, 17, 0]);
+        identity[13..27].copy_from_slice(b"8PDXN5E035JPX5");
+        let pkt = make_duml_frame([0x3A, 0x02], 1, 0x00, CMD_SET_MIC, CMD_ID_STATUS_PUSH, &identity);
+        let frame = decode_frame(&pkt).unwrap();
+        let mut st = DeviceStatus::default();
+        apply_ble_frame_to_status(&frame, &mut st, "DJI Mic Mini 2S", true);
+        let tx = st.tx[0].as_ref().unwrap();
+        assert_eq!(tx.serial.as_deref(), Some("8PDXN5E035JPX5"));
+        assert_eq!(tx.firmware.as_deref(), Some("00.17.03.02"));
+
+        let mut status = vec![0u8; 21];
+        status[3] = 0x02;
+        status[9] = 0x90; // NC button + auto-off
+        status[10] = (3 << 2) | 0x02 | 0x01; // battery 3, charging, NC on
+        status[11] = 0x04; // clipping control
+        status[12] = 0x60; // low-cut + rich tone
+        status[14] = 0x80; // loudness balance
+        let pkt = make_duml_frame([0x3A, 0x02], 2, 0x00, CMD_SET_MIC, CMD_ID_STATUS_PUSH, &status);
+        let frame = decode_frame(&pkt).unwrap();
+        apply_ble_frame_to_status(&frame, &mut st, "DJI Mic Mini 2S", true);
+        let tx = st.tx[0].as_ref().unwrap();
+        assert_eq!(tx.battery_percent, Some(70));
+        assert_eq!(tx.voice_tone.as_deref(), Some("rich"));
+        assert_eq!(tx.low_cut, Some(true));
+        assert_eq!(st.settings.get("clip-limiter").map(String::as_str), Some("on"));
+    }
+
+    #[test]
+    fn test_usb_mini2_detect_dialect_from_payload_block_type() {
+        let mut data = vec![0u8; 41];
+        data[0] = 0x01; // non-0/non-3 at payload[0]
+        data[3] = 0x03; // block type at payload[3] identifies v2 status
+        data[9] = 0x28;
+        data[33] = 0x01;
+        let pkt = make_duml_frame([0x5A, 0x02], 9, 0x00, CMD_SET_MIC, CMD_ID_STATUS_PUSH, &data);
+        assert_eq!(detect_dialect(&pkt), Some(DumlDialect::V2));
     }
 }

@@ -182,6 +182,12 @@ pub fn emit_color_scheme(scheme: &str) {
     }
 }
 
+/// True when either the USB receiver or a direct-Bluetooth transmitter is online.
+pub fn rx_is_connected(st: &BackendState) -> bool {
+    (st.usb_info.present || st.status.transport.eq_ignore_ascii_case("bluetooth"))
+        && st.status.connected
+}
+
 pub fn build_full_snapshot_from(st: &BackendState) -> serde_json::Value {
     let nl = get_noise_learn_live_state();
     json!({

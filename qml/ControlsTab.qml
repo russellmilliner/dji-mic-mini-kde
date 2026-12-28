@@ -26,9 +26,9 @@ Item {
 
             InfoCard {
                 app: tab.app
-                cardTitle: "DJI Mic Mini Hardware Controls (Instant Apply over USB Interface 6)"
-                cardSubtitle: "All changes are dispatched asynchronously via DUML 0x5B/0x01 and verified against the live receiver heartbeat."
-                rightBadgeText: (controller && controller.rxConnected) ? "USB READY" : "RECEIVER OFFLINE"
+                cardTitle: "DJI Mic Hardware Controls (Instant Apply over USB DUML / Bluetooth LE)"
+                cardSubtitle: "All changes are dispatched asynchronously via DUML 0x5B/0x01 and verified against live telemetry."
+                rightBadgeText: (controller && controller.rxConnected) ? "DEVICE READY" : "DEVICE OFFLINE"
                 rightBadgeColor: (controller && controller.rxConnected) ? tab.app.okCol : tab.app.errCol
 
                 SettingComboRow {

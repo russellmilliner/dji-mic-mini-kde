@@ -1,0 +1,17 @@
+# PipeWire virtual source fed by `dji-mic bt-audio`.
+# Decodes the DJI Mic transmitter's RFCOMM CH12 LC3plus stream at 48 kHz.
+context.modules = [
+    { name = libpipewire-module-pipe-tunnel
+      args = {
+        tunnel.mode = source
+        pipe.filename = "@PIPE_PATH@"
+        audio.format = S16LE
+        audio.rate = 48000
+        audio.channels = 2
+        audio.position = [ FL FR ]
+        node.name = dji_mic_mini_bt_48k
+        node.description = "DJI Mic Mini 2 (Bluetooth 48 kHz)"
+        node.virtual = true
+      }
+    }
+]

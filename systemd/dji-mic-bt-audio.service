@@ -1,0 +1,13 @@
+[Unit]
+Description=DJI Mic Bluetooth 48 kHz LC3plus Virtual Microphone
+After=pipewire.service pipewire-pulse.service wireplumber.service bluetooth.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/dji-mic bt-audio
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

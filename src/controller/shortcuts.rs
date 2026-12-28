@@ -82,14 +82,14 @@ pub fn execute_shortcut_action(action: &str, wait_reply: bool) -> serde_json::Va
         "ShowBatteryPopup" | "popup-status" => {
             let (ui_test, notif) = {
                 let mut st = lock_unpoisoned(get_state());
-                let rx_ok = st.usb_info.present && st.status.connected;
+                let rx_ok = super::rx_is_connected(&st);
                 let tx_cnt = if rx_ok { st.status.tx_count() } else { 0 };
                 let n = if !rx_ok {
                     record_notification(
                         &mut st,
                         NotificationEvent::TelemetrySummary,
                         "DJI Mic Mini — Receiver Disconnected",
-                        "The DJI Mic Mini USB-C Receiver (2ca3:4011) is not connected.",
+                        "No DJI Mic device (USB receiver or Bluetooth transmitter) is connected.",
                         "normal",
                     )
                 } else {
