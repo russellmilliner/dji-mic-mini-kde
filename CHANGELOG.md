@@ -2,6 +2,22 @@
 
 All notable changes to **KDE DJI Mic Mini Control** (`dji-mic-mini-kde`) will be documented in this file.
 
+## [v0.2.9](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.9) — 2026-12-28
+
+### Highlights
+- Update Rust dependencies: proc-macro2 1.0.113, syn 3.0.12.
+
+### Commits
+- chore(deps): update dependencies (proc-macro2 1.0.113, syn 3.0.12) (70b619f)
+- chore(deps): update dependencies (proc-macro2 1.0.109) (9663897)
+
+### 📦 Bumped Dependencies (2 packages)
+
+| Package | Previous | Updated | Scope |
+| :--- | :--- | :--- | :--- |
+| `proc-macro2` | `1.0.107` | **`1.0.113`** | Lockfile (`Cargo.lock`) |
+| `syn` | `3.0.10` | **`3.0.12`** | Lockfile (`Cargo.lock`) |
+
 ## [v0.2.8-deps](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.8-deps) — 2026-12-28
 
 ### 📦 Bumped Dependencies (2 packages)
