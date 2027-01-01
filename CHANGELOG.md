@@ -2,6 +2,14 @@
 
 All notable changes to **KDE DJI Mic Mini Control** (`dji-mic-mini-kde`) will be documented in this file.
 
+## [v0.2.10-deps](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.10-deps) — 2027-01-01
+
+### 📦 Bumped Dependencies (1 package)
+
+| Package | Previous | Updated | Scope |
+| :--- | :--- | :--- | :--- |
+| `syn` | `3.0.14` | **`3.0.15`** | Lockfile (`Cargo.lock`) |
+
 ## [v0.2.10](https://github.com/russellmilliner/dji-mic-mini-kde/releases/tag/v0.2.10) — 2026-12-31
 
 ### Highlights
